@@ -161,6 +161,9 @@ class TestInitIntegrationFlag:
         assert result.exit_code == 0, result.output
         assert "Deprecation Warning" not in normalized_output
         assert "no longer be available" not in normalized_output
+        assert "Commands will no longer be available" not in normalized_output
+        assert "--ai is deprecated" not in normalized_output
+        assert "deprecated --ai" not in normalized_output
         assert (project / ".github" / "agents" / "speckit.plan.agent.md").exists()
 
     def test_ai_generic_alias_does_not_emit_deprecation_warning(self, tmp_path):
@@ -184,6 +187,9 @@ class TestInitIntegrationFlag:
         assert result.exit_code == 0, result.output
         assert "Deprecation Warning" not in normalized_output
         assert "no longer be available" not in normalized_output
+        assert "Commands will no longer be available" not in normalized_output
+        assert "--ai is deprecated" not in normalized_output
+        assert "deprecated --ai" not in normalized_output
         assert ".myagent/commands" in normalized_output
         assert (project / ".myagent" / "commands" / "speckit.plan.md").exists()
 
