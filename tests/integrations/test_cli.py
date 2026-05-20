@@ -43,6 +43,26 @@ class TestCliDiagnosticFormatting:
         )
 
 
+def _assert_no_ai_deprecation_output(output: str) -> None:
+    assert "Deprecation Warning" not in output
+    assert "no longer be available" not in output
+    assert "Commands will no longer be available" not in output
+    assert "--ai is deprecated" not in output
+    assert "deprecated --ai" not in output
+    assert (
+        re.search(r"(--ai.{0,80}deprecated|deprecated.{0,80}--ai)", output, re.IGNORECASE)
+        is None
+    )
+    assert (
+        re.search(r"(--ai.{0,120}0\.10\.0|0\.10\.0.{0,120}--ai)", output, re.IGNORECASE)
+        is None
+    )
+    assert (
+        re.search(r"(--ai.{0,120}next steps|next steps.{0,120}--ai)", output, re.IGNORECASE)
+        is None
+    )
+
+
 class TestInitIntegrationFlag:
     def test_integration_and_ai_mutually_exclusive(self, tmp_path):
         from typer.testing import CliRunner
@@ -160,12 +180,7 @@ class TestInitIntegrationFlag:
 
         normalized_output = _normalize_cli_output(result.output)
         assert result.exit_code == 0, result.output
-        assert "Deprecation Warning" not in normalized_output
-        assert "no longer be available" not in normalized_output
-        assert "Commands will no longer be available" not in normalized_output
-        assert "--ai is deprecated" not in normalized_output
-        assert "deprecated --ai" not in normalized_output
-        assert re.search(r"(--ai.{0,80}deprecated|deprecated.{0,80}--ai)", normalized_output, re.IGNORECASE) is None
+        _assert_no_ai_deprecation_output(normalized_output)
         assert (project / ".github" / "agents" / "speckit.plan.agent.md").exists()
 
     def test_ai_generic_alias_does_not_emit_deprecation_warning(self, tmp_path):
@@ -187,12 +202,7 @@ class TestInitIntegrationFlag:
 
         normalized_output = _normalize_cli_output(result.output)
         assert result.exit_code == 0, result.output
-        assert "Deprecation Warning" not in normalized_output
-        assert "no longer be available" not in normalized_output
-        assert "Commands will no longer be available" not in normalized_output
-        assert "--ai is deprecated" not in normalized_output
-        assert "deprecated --ai" not in normalized_output
-        assert re.search(r"(--ai.{0,80}deprecated|deprecated.{0,80}--ai)", normalized_output, re.IGNORECASE) is None
+        _assert_no_ai_deprecation_output(normalized_output)
         assert ".myagent/commands" in normalized_output
         assert (project / ".myagent" / "commands" / "speckit.plan.md").exists()
 
