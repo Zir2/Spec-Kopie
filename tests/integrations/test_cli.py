@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 
 import pytest
 import yaml
@@ -164,6 +165,7 @@ class TestInitIntegrationFlag:
         assert "Commands will no longer be available" not in normalized_output
         assert "--ai is deprecated" not in normalized_output
         assert "deprecated --ai" not in normalized_output
+        assert re.search(r"(--ai.{0,80}deprecated|deprecated.{0,80}--ai)", normalized_output, re.IGNORECASE) is None
         assert (project / ".github" / "agents" / "speckit.plan.agent.md").exists()
 
     def test_ai_generic_alias_does_not_emit_deprecation_warning(self, tmp_path):
@@ -190,6 +192,7 @@ class TestInitIntegrationFlag:
         assert "Commands will no longer be available" not in normalized_output
         assert "--ai is deprecated" not in normalized_output
         assert "deprecated --ai" not in normalized_output
+        assert re.search(r"(--ai.{0,80}deprecated|deprecated.{0,80}--ai)", normalized_output, re.IGNORECASE) is None
         assert ".myagent/commands" in normalized_output
         assert (project / ".myagent" / "commands" / "speckit.plan.md").exists()
 
