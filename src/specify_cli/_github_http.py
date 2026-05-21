@@ -75,7 +75,9 @@ class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
                 f"Refusing unsafe redirect to non-HTTPS URL: {newurl}"
             )
 
-        original_auth = req.get_header("Authorization")
+        original_auth = req.get_header("Authorization") or req.unredirected_hdrs.get(
+            "Authorization"
+        )
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is not None:
             hostname = (urlparse(newurl).hostname or "").lower()
