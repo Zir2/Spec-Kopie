@@ -208,7 +208,7 @@ class CopilotIntegration(IntegrationBase):
             prompt = args or ""
 
         cli_args = ["copilot", "-p", prompt]
-        # Honour SPECIFY_COPILOT_EXTRA_ARGS for real workflow runs.
+        # Honour SPECIFY_INTEGRATION_COPILOT_EXTRA_ARGS for real workflow runs.
         # `dispatch_command` builds cli_args inline rather than going
         # through `build_exec_args`, so the hook must be invoked here
         # too — otherwise the env var is silently ignored.
