@@ -144,6 +144,7 @@ class TestIntegrationDoctor:
         assert "Integration state: OK" in result.output
         assert "Default integration: copilot" in result.output
         assert "Installed integrations: copilot" in result.output
+        assert "Shared templates target alignment: copilot" in result.output
         assert "Modified managed files: 0" in result.output
         assert "Missing managed files: 0" in result.output
 
@@ -156,6 +157,8 @@ class TestIntegrationDoctor:
         assert payload["status"] == "ok"
         assert payload["default_integration"] == "copilot"
         assert payload["installed_integrations"] == ["copilot"]
+        assert payload["shared_templates_target_alignment"] == "copilot"
+        assert "shared_templates_aligned_to" not in payload
         assert payload["findings"] == []
 
     def test_doctor_reports_invalid_integration_json(self, tmp_path):
@@ -178,6 +181,21 @@ class TestIntegrationDoctor:
         assert result.exit_code != 0
         assert "integration-state-missing" in result.output
         assert ".specify/integration.json is missing" in result.output
+
+    def test_doctor_reports_default_integration_not_installed(self, tmp_path):
+        project = _init_project(tmp_path, "claude")
+        state_path = project / ".specify" / "integration.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["default_integration"] = "codex"
+        state["integration"] = "codex"
+        state["installed_integrations"] = ["claude"]
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "default-integration-not-installed" in result.output
+        assert "Default integration 'codex' is not listed" in result.output
 
     def test_doctor_reports_missing_manifest(self, tmp_path):
         project = _init_project(tmp_path, "copilot")
@@ -260,6 +278,30 @@ class TestIntegrationDoctor:
         payload = json.loads(result.output)
         assert first_rel in payload["manifests"]["copilot"]["missing_files"]
         assert first_rel not in payload["manifests"]["copilot"]["modified_files"]
+
+    def test_doctor_reports_unsafe_manifest_paths_without_hashing_them(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("outside project\n", encoding="utf-8")
+        link = project / "outside-link"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
+
+        manifest_path = project / ".specify" / "integrations" / "copilot.manifest.json"
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_data["files"]["outside-link/secret.txt"] = "wrong"
+        manifest_path.write_text(json.dumps(manifest_data), encoding="utf-8")
+
+        result = _run_in_project(project, ["integration", "doctor", "--json"])
+
+        assert result.exit_code != 0
+        payload = json.loads(result.output)
+        assert payload["invalid_manifest_paths"] == 1
+        assert "outside-link/secret.txt" in payload["manifests"]["copilot"]["invalid_files"]
+        assert "outside-link/secret.txt" not in payload["manifests"]["copilot"]["modified_files"]
 
     def test_doctor_reports_unsafe_multi_install_combination(self, tmp_path):
         from specify_cli.integrations.manifest import IntegrationManifest

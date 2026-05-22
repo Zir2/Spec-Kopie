@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from .integration_state import (
     try_read_integration_json,
 )
 from .integrations import INTEGRATION_REGISTRY
-from .integrations.manifest import IntegrationManifest
+from .integrations.manifest import IntegrationManifest, _sha256
 
 _MANIFEST_READ_ERRORS = (ValueError, FileNotFoundError, OSError, UnicodeDecodeError)
 _SHARED_MANIFEST_KEY = "speckit"
@@ -69,18 +70,53 @@ def _safe_manifest_file(project_root: Path, rel: str) -> Path | None:
     rel_path = Path(rel)
     if rel_path.is_absolute() or ".." in rel_path.parts:
         return None
-    return project_root / rel_path
+    candidate = project_root / rel_path
+    try:
+        candidate.parent.resolve(strict=False).relative_to(project_root.resolve())
+    except (OSError, ValueError):
+        return None
+    return candidate
 
 
-def _manifest_missing_files(manifest: IntegrationManifest) -> list[str]:
+def _manifest_file_diagnostics(
+    manifest: IntegrationManifest,
+) -> tuple[list[str], list[str], list[str], list[str]]:
     missing: list[str] = []
-    for rel in manifest.files:
+    modified: list[str] = []
+    invalid: list[str] = []
+    valid: list[str] = []
+
+    for rel, expected_hash in manifest.files.items():
         path = _safe_manifest_file(manifest.project_root, rel)
         if path is None:
+            invalid.append(rel)
             continue
+        valid.append(rel)
         if not path.exists():
             missing.append(rel)
-    return missing
+            continue
+        if path.is_symlink() or not path.is_file():
+            modified.append(rel)
+            continue
+        try:
+            if _sha256(path) != expected_hash:
+                modified.append(rel)
+        except OSError:
+            modified.append(rel)
+
+    return missing, modified, invalid, valid
+
+
+def _default_not_installed_from_raw_state(project_root: Path) -> str | None:
+    raw_state = json.loads((project_root / INTEGRATION_JSON).read_text(encoding="utf-8"))
+    if not isinstance(raw_state.get("installed_integrations"), list):
+        return None
+
+    raw_default = default_integration_key(raw_state)
+    raw_installed = installed_integration_keys(raw_state)
+    if raw_default and raw_default not in raw_installed:
+        return raw_default
+    return None
 
 
 def _manifest_summary(
@@ -91,6 +127,7 @@ def _manifest_summary(
     tracked_files: int = 0,
     missing_files: list[str] | None = None,
     modified_files: list[str] | None = None,
+    invalid_files: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "manifest": manifest_path.relative_to(project_root).as_posix(),
@@ -98,6 +135,7 @@ def _manifest_summary(
         "tracked_files": tracked_files,
         "missing_files": missing_files or [],
         "modified_files": modified_files or [],
+        "invalid_files": invalid_files or [],
     }
 
 
@@ -163,6 +201,21 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
                 "default-integration-missing",
                 "No default integration is recorded.",
                 suggestion="Run `specify integration use <key>` after choosing an installed integration.",
+            )
+        )
+
+    raw_default_not_installed = _default_not_installed_from_raw_state(project_root)
+    if raw_default_not_installed:
+        findings.append(
+            _finding(
+                "error",
+                "default-integration-not-installed",
+                (
+                    f"Default integration '{raw_default_not_installed}' is not listed "
+                    "in installed_integrations."
+                ),
+                integration=raw_default_not_installed,
+                suggestion="Run `specify integration use <key>` for an installed integration, or reinstall the default integration.",
             )
         )
 
@@ -248,9 +301,7 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
             )
             continue
 
-        missing = _manifest_missing_files(manifest)
-        missing_set = set(missing)
-        modified = [rel for rel in manifest.check_modified() if rel not in missing_set]
+        missing, modified, invalid, valid_files = _manifest_file_diagnostics(manifest)
         manifest_summaries[key] = _manifest_summary(
             manifest_path,
             project_root,
@@ -258,10 +309,22 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
             tracked_files=len(manifest.files),
             missing_files=missing,
             modified_files=modified,
+            invalid_files=invalid,
         )
 
-        for rel in manifest.files:
+        for rel in valid_files:
             manifest_files_by_path.setdefault(rel, []).append(key)
+        if invalid:
+            findings.append(
+                _finding(
+                    "error",
+                    "manifest-paths-invalid",
+                    f"{len(invalid)} unsafe manifest path(s) are recorded for {owner}.",
+                    integration=key,
+                    path=manifest_path.relative_to(project_root).as_posix(),
+                    suggestion=_manifest_suggestion(key, default_key),
+                )
+            )
         if missing:
             findings.append(
                 _finding(
@@ -308,15 +371,17 @@ def _build_report(
 ) -> dict[str, Any]:
     missing_count = sum(len(item.get("missing_files", [])) for item in manifests.values())
     modified_count = sum(len(item.get("modified_files", [])) for item in manifests.values())
+    invalid_count = sum(len(item.get("invalid_files", [])) for item in manifests.values())
     unchecked_count = sum(1 for item in manifests.values() if not item.get("readable", True))
     return {
         "status": _status(findings),
         "default_integration": default_key,
         "installed_integrations": installed_keys,
         "multi_install_safe": multi_install_safe,
-        "shared_templates_aligned_to": default_key,
+        "shared_templates_target_alignment": default_key,
         "missing_managed_files": missing_count,
         "modified_managed_files": modified_count,
+        "invalid_manifest_paths": invalid_count,
         "unchecked_manifests": unchecked_count,
         "manifests": manifests,
         "findings": findings,

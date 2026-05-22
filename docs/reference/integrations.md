@@ -132,10 +132,10 @@ specify integration doctor --json
 
 Inspects the current project's integration state without changing files. The
 diagnostic report includes the default integration, installed integrations,
-multi-install safety, missing managed files, modified managed files, shared
-Spec Kit infrastructure health, unchecked manifests, and any manifest or
-state-file problems. The JSON form is intended for CI and coding agents that
-need stable machine-readable diagnostics.
+multi-install safety, missing managed files, modified managed files, invalid
+manifest paths, shared Spec Kit infrastructure health, unchecked manifests, and
+the target integration for default-sensitive shared templates. The JSON form is
+intended for CI and coding agents that need stable machine-readable diagnostics.
 
 ## Integration-Specific Options
 

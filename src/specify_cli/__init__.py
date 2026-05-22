@@ -1628,9 +1628,13 @@ def _print_integration_doctor_report(report: dict[str, Any]) -> None:
     console.print(f"Default integration: {report.get('default_integration') or 'none'}")
     console.print(f"Installed integrations: {', '.join(installed) if installed else 'none'}")
     console.print(f"Multi-install safe: {'yes' if report.get('multi_install_safe') else 'no'}")
-    console.print(f"Shared templates aligned to: {report.get('shared_templates_aligned_to') or 'none'}")
+    console.print(
+        f"Shared templates target alignment: "
+        f"{report.get('shared_templates_target_alignment') or 'none'}"
+    )
     console.print(f"Modified managed files: {report.get('modified_managed_files', 0)}")
     console.print(f"Missing managed files: {report.get('missing_managed_files', 0)}")
+    console.print(f"Invalid manifest paths: {report.get('invalid_manifest_paths', 0)}")
     console.print(f"Unchecked manifests: {report.get('unchecked_manifests', 0)}")
 
     findings = report.get("findings") or []
