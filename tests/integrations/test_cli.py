@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 
 import pytest
 import yaml
@@ -40,6 +41,26 @@ class TestCliDiagnosticFormatting:
             specify_cli._cli_phase_label("rollback", "integration", "codex")
             == "rollback integration 'codex'"
         )
+
+
+def _assert_no_ai_deprecation_output(output: str) -> None:
+    assert "Deprecation Warning" not in output
+    assert "no longer be available" not in output
+    assert "Commands will no longer be available" not in output
+    assert "--ai is deprecated" not in output
+    assert "deprecated --ai" not in output
+    assert (
+        re.search(r"(--ai.{0,80}deprecated|deprecated.{0,80}--ai)", output, re.IGNORECASE)
+        is None
+    )
+    assert (
+        re.search(r"(--ai.{0,120}0\.10\.0|0\.10\.0.{0,120}--ai)", output, re.IGNORECASE)
+        is None
+    )
+    assert (
+        re.search(r"(--ai.{0,120}next steps|next steps.{0,120}--ai)", output, re.IGNORECASE)
+        is None
+    )
 
 
 class TestInitIntegrationFlag:
@@ -141,11 +162,11 @@ class TestInitIntegrationFlag:
         assert result.exit_code == 0
         assert (project / ".github" / "agents" / "speckit.plan.agent.md").exists()
 
-    def test_ai_emits_deprecation_warning_with_integration_replacement(self, tmp_path):
+    def test_ai_copilot_does_not_emit_deprecation_warning(self, tmp_path):
         from typer.testing import CliRunner
         from specify_cli import app
 
-        project = tmp_path / "warn-ai"
+        project = tmp_path / "keep-ai"
         project.mkdir()
         old_cwd = os.getcwd()
         try:
@@ -159,20 +180,14 @@ class TestInitIntegrationFlag:
 
         normalized_output = _normalize_cli_output(result.output)
         assert result.exit_code == 0, result.output
-        assert "Deprecation Warning" in normalized_output
-        assert "--ai" in normalized_output
-        assert "deprecated" in normalized_output
-        assert "no longer be available" in normalized_output
-        assert "0.10.0" in normalized_output
-        assert "--integration copilot" in normalized_output
-        assert normalized_output.index("Deprecation Warning") < normalized_output.index("Next Steps")
+        _assert_no_ai_deprecation_output(normalized_output)
         assert (project / ".github" / "agents" / "speckit.plan.agent.md").exists()
 
-    def test_ai_generic_warning_suggests_integration_options_equivalent(self, tmp_path):
+    def test_ai_generic_alias_does_not_emit_deprecation_warning(self, tmp_path):
         from typer.testing import CliRunner
         from specify_cli import app
 
-        project = tmp_path / "warn-generic"
+        project = tmp_path / "generic-ai"
         project.mkdir()
         old_cwd = os.getcwd()
         try:
@@ -187,11 +202,8 @@ class TestInitIntegrationFlag:
 
         normalized_output = _normalize_cli_output(result.output)
         assert result.exit_code == 0, result.output
-        assert "Deprecation Warning" in normalized_output
-        assert "--integration generic" in normalized_output
-        assert "--integration-options" in normalized_output
+        _assert_no_ai_deprecation_output(normalized_output)
         assert ".myagent/commands" in normalized_output
-        assert normalized_output.index("Deprecation Warning") < normalized_output.index("Next Steps")
         assert (project / ".myagent" / "commands" / "speckit.plan.md").exists()
 
     def test_init_optional_preset_failure_reports_target_and_continues(
