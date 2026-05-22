@@ -130,13 +130,9 @@ class TestIntegrationList:
 
 
 class TestIntegrationDoctor:
-    def test_doctor_requires_speckit_project(self, tmp_path):
-        old_cwd = os.getcwd()
-        try:
-            os.chdir(tmp_path)
-            result = runner.invoke(app, ["integration", "doctor"])
-        finally:
-            os.chdir(old_cwd)
+    def test_doctor_requires_speckit_project(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(app, ["integration", "doctor"])
         assert result.exit_code != 0
         assert "Not a spec-kit project" in result.output
 
@@ -193,6 +189,19 @@ class TestIntegrationDoctor:
         assert "manifest-missing" in result.output
         assert "Manifest for integration 'copilot' is missing" in result.output
 
+    def test_doctor_reports_unreadable_manifest_in_json_summary(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        _write_invalid_manifest(project, "copilot")
+
+        result = _run_in_project(project, ["integration", "doctor", "--json"])
+
+        assert result.exit_code != 0
+        payload = json.loads(result.output)
+        assert payload["unchecked_manifests"] == 1
+        assert payload["manifests"]["copilot"]["readable"] is False
+        assert payload["manifests"]["copilot"]["missing_files"] == []
+        assert payload["manifests"]["copilot"]["modified_files"] == []
+
     def test_doctor_reports_modified_managed_files_without_failing(self, tmp_path):
         project = _init_project(tmp_path, "copilot")
         manifest_path = project / ".specify" / "integrations" / "copilot.manifest.json"
@@ -220,6 +229,38 @@ class TestIntegrationDoctor:
         assert "managed-files-missing" in result.output
         assert "Missing managed files: 1" in result.output
 
+    def test_doctor_reports_missing_shared_managed_files(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        shared_file = project / ".specify" / "scripts" / "bash" / "common.sh"
+        assert shared_file.exists()
+        shared_file.unlink()
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "managed-files-missing" in result.output
+        assert "shared Spec Kit infrastructure" in result.output
+        assert "Missing managed files: 1" in result.output
+
+    def test_doctor_treats_dangling_symlink_as_missing(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        manifest_path = project / ".specify" / "integrations" / "copilot.manifest.json"
+        tracked_files = json.loads(manifest_path.read_text(encoding="utf-8"))["files"]
+        first_rel = next(iter(tracked_files))
+        target = project / first_rel
+        target.unlink()
+        try:
+            target.symlink_to(project / "missing-target")
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
+
+        result = _run_in_project(project, ["integration", "doctor", "--json"])
+
+        assert result.exit_code != 0
+        payload = json.loads(result.output)
+        assert first_rel in payload["manifests"]["copilot"]["missing_files"]
+        assert first_rel not in payload["manifests"]["copilot"]["modified_files"]
+
     def test_doctor_reports_unsafe_multi_install_combination(self, tmp_path):
         from specify_cli.integrations.manifest import IntegrationManifest
 
@@ -237,6 +278,69 @@ class TestIntegrationDoctor:
         assert result.exit_code != 0
         assert "unsafe-multi-install" in result.output
         assert "Multi-install safe: no" in result.output
+
+    def test_doctor_treats_unknown_multi_install_as_unsafe(self, tmp_path):
+        from specify_cli.integrations.manifest import IntegrationManifest
+
+        project = _init_project(tmp_path, "claude")
+        state_path = project / ".specify" / "integration.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["installed_integrations"] = ["claude", "mystery"]
+        state["default_integration"] = "claude"
+        state["integration"] = "claude"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        IntegrationManifest("mystery", project, version="test").save()
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "unknown-integration" in result.output
+        assert "unsafe-multi-install" in result.output
+        assert "Multi-install safe: no" in result.output
+
+    def test_doctor_reports_managed_file_collisions(self, tmp_path):
+        from specify_cli.integrations.manifest import IntegrationManifest
+
+        project = _init_project(tmp_path, "claude")
+        state_path = project / ".specify" / "integration.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["installed_integrations"] = ["claude", "codex"]
+        state["default_integration"] = "claude"
+        state["integration"] = "claude"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        claude_manifest = project / ".specify" / "integrations" / "claude.manifest.json"
+        tracked_files = json.loads(claude_manifest.read_text(encoding="utf-8"))["files"]
+        shared_rel = next(iter(tracked_files))
+        codex_manifest = IntegrationManifest("codex", project, version="test")
+        codex_manifest.record_existing(shared_rel)
+        codex_manifest.save()
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code == 0
+        assert "managed-file-collision" in result.output
+        assert "Integration state: WARNING" in result.output
+
+    def test_doctor_json_is_not_rich_rendered(self, tmp_path, monkeypatch):
+        project = tmp_path / "proj"
+        project.mkdir()
+        (project / ".specify").mkdir()
+        (project / ".specify" / "integration.json").write_text(
+            json.dumps({
+                "integration": "[red]x[/red]",
+                "installed_integrations": ["[red]x[/red]"],
+            }),
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(project)
+
+        result = runner.invoke(app, ["integration", "doctor", "--json"])
+
+        assert result.exit_code != 0
+        payload = json.loads(result.output)
+        assert payload["default_integration"] == "[red]x[/red]"
+        assert payload["installed_integrations"] == ["[red]x[/red]"]
 
 
 # ── install ──────────────────────────────────────────────────────────

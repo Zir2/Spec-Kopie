@@ -16,6 +16,7 @@ from .integrations import INTEGRATION_REGISTRY
 from .integrations.manifest import IntegrationManifest
 
 _MANIFEST_READ_ERRORS = (ValueError, FileNotFoundError, OSError, UnicodeDecodeError)
+_SHARED_MANIFEST_KEY = "speckit"
 
 
 def _finding(
@@ -77,9 +78,41 @@ def _manifest_missing_files(manifest: IntegrationManifest) -> list[str]:
         path = _safe_manifest_file(manifest.project_root, rel)
         if path is None:
             continue
-        if not path.exists() and not path.is_symlink():
+        if not path.exists():
             missing.append(rel)
     return missing
+
+
+def _manifest_summary(
+    manifest_path: Path,
+    project_root: Path,
+    *,
+    readable: bool,
+    tracked_files: int = 0,
+    missing_files: list[str] | None = None,
+    modified_files: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "manifest": manifest_path.relative_to(project_root).as_posix(),
+        "readable": readable,
+        "tracked_files": tracked_files,
+        "missing_files": missing_files or [],
+        "modified_files": modified_files or [],
+    }
+
+
+def _manifest_owner(key: str) -> str:
+    if key == _SHARED_MANIFEST_KEY:
+        return "shared Spec Kit infrastructure"
+    return f"integration '{key}'"
+
+
+def _manifest_suggestion(key: str, default_key: str | None) -> str:
+    if key == _SHARED_MANIFEST_KEY:
+        if default_key and default_key in INTEGRATION_REGISTRY:
+            return f"Run `specify integration upgrade {default_key}` to regenerate shared managed files."
+        return "Run `specify init --here --force` to regenerate shared managed files."
+    return f"Run `specify integration upgrade {key}` or reinstall the integration."
 
 
 def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
@@ -134,8 +167,10 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
         )
 
     known_installed = [key for key in installed_keys if key in INTEGRATION_REGISTRY]
+    unknown_installed: list[str] = []
     for key in installed_keys:
         if key not in INTEGRATION_REGISTRY:
+            unknown_installed.append(key)
             findings.append(
                 _finding(
                     "error",
@@ -150,6 +185,9 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
         key for key in known_installed
         if not getattr(INTEGRATION_REGISTRY[key], "multi_install_safe", False)
     ]
+    if len(installed_keys) > 1:
+        unsafe.extend(unknown_installed)
+
     if len(installed_keys) > 1 and unsafe:
         findings.append(
             _finding(
@@ -165,50 +203,62 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
 
     manifest_files_by_path: dict[str, list[str]] = {}
     manifest_summaries: dict[str, dict[str, Any]] = {}
-    for key in installed_keys:
+    manifest_keys = list(installed_keys)
+    if _SHARED_MANIFEST_KEY not in manifest_keys:
+        manifest_keys.append(_SHARED_MANIFEST_KEY)
+
+    for key in manifest_keys:
+        owner = _manifest_owner(key)
         manifest_path = project_root / ".specify" / "integrations" / f"{key}.manifest.json"
         if not manifest_path.exists():
             findings.append(
                 _finding(
                     "error",
                     "manifest-missing",
-                    f"Manifest for integration '{key}' is missing.",
+                    f"Manifest for {owner} is missing.",
                     integration=key,
                     path=manifest_path.relative_to(project_root).as_posix(),
-                    suggestion=f"Run `specify integration upgrade {key}` or reinstall the integration.",
+                    suggestion=_manifest_suggestion(key, default_key),
                 )
             )
-            manifest_summaries[key] = {
-                "manifest": manifest_path.relative_to(project_root).as_posix(),
-                "tracked_files": 0,
-                "missing_files": [],
-                "modified_files": [],
-            }
+            manifest_summaries[key] = _manifest_summary(
+                manifest_path,
+                project_root,
+                readable=False,
+            )
             continue
 
         try:
             manifest = IntegrationManifest.load(key, project_root)
         except _MANIFEST_READ_ERRORS as exc:
+            manifest_summaries[key] = _manifest_summary(
+                manifest_path,
+                project_root,
+                readable=False,
+            )
             findings.append(
                 _finding(
                     "error",
                     "manifest-unreadable",
-                    f"Manifest for integration '{key}' is unreadable: {exc}",
+                    f"Manifest for {owner} is unreadable: {exc}",
                     integration=key,
                     path=manifest_path.relative_to(project_root).as_posix(),
-                    suggestion=f"Fix the manifest or reinstall integration '{key}'.",
+                    suggestion=_manifest_suggestion(key, default_key),
                 )
             )
             continue
 
         missing = _manifest_missing_files(manifest)
-        modified = manifest.check_modified()
-        manifest_summaries[key] = {
-            "manifest": manifest_path.relative_to(project_root).as_posix(),
-            "tracked_files": len(manifest.files),
-            "missing_files": missing,
-            "modified_files": modified,
-        }
+        missing_set = set(missing)
+        modified = [rel for rel in manifest.check_modified() if rel not in missing_set]
+        manifest_summaries[key] = _manifest_summary(
+            manifest_path,
+            project_root,
+            readable=True,
+            tracked_files=len(manifest.files),
+            missing_files=missing,
+            modified_files=modified,
+        )
 
         for rel in manifest.files:
             manifest_files_by_path.setdefault(rel, []).append(key)
@@ -217,9 +267,9 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
                 _finding(
                     "error",
                     "managed-files-missing",
-                    f"{len(missing)} managed file(s) are missing for integration '{key}'.",
+                    f"{len(missing)} managed file(s) are missing for {owner}.",
                     integration=key,
-                    suggestion=f"Run `specify integration upgrade {key}` to regenerate managed files.",
+                    suggestion=_manifest_suggestion(key, default_key),
                 )
             )
         if modified:
@@ -227,7 +277,7 @@ def diagnose_integration_project(project_root: Path) -> dict[str, Any]:
                 _finding(
                     "warning",
                     "managed-files-modified",
-                    f"{len(modified)} managed file(s) were modified for integration '{key}'.",
+                    f"{len(modified)} managed file(s) were modified for {owner}.",
                     integration=key,
                     suggestion="Review the changes before running `specify integration upgrade --force`.",
                 )
@@ -258,6 +308,7 @@ def _build_report(
 ) -> dict[str, Any]:
     missing_count = sum(len(item.get("missing_files", [])) for item in manifests.values())
     modified_count = sum(len(item.get("modified_files", [])) for item in manifests.values())
+    unchecked_count = sum(1 for item in manifests.values() if not item.get("readable", True))
     return {
         "status": _status(findings),
         "default_integration": default_key,
@@ -266,6 +317,7 @@ def _build_report(
         "shared_templates_aligned_to": default_key,
         "missing_managed_files": missing_count,
         "modified_managed_files": modified_count,
+        "unchecked_manifests": unchecked_count,
         "manifests": manifests,
         "findings": findings,
     }

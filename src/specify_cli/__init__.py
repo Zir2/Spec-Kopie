@@ -1631,6 +1631,7 @@ def _print_integration_doctor_report(report: dict[str, Any]) -> None:
     console.print(f"Shared templates aligned to: {report.get('shared_templates_aligned_to') or 'none'}")
     console.print(f"Modified managed files: {report.get('modified_managed_files', 0)}")
     console.print(f"Missing managed files: {report.get('missing_managed_files', 0)}")
+    console.print(f"Unchecked manifests: {report.get('unchecked_manifests', 0)}")
 
     findings = report.get("findings") or []
     if not findings:
@@ -1667,7 +1668,7 @@ def integration_doctor(
     report = diagnose_integration_project(project_root)
 
     if json_output:
-        console.print(json.dumps(report, indent=2))
+        typer.echo(json.dumps(report, indent=2))
     else:
         _print_integration_doctor_report(report)
 
