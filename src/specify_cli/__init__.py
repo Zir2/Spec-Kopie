@@ -1615,6 +1615,66 @@ def integration_list(
         console.print("Install one with: [cyan]specify integration install <key>[/cyan]")
 
 
+def _print_integration_doctor_report(report: dict[str, Any]) -> None:
+    status = report["status"]
+    status_label = {
+        "ok": "[green]OK[/green]",
+        "warning": "[yellow]WARNING[/yellow]",
+        "error": "[red]ERROR[/red]",
+    }.get(status, status.upper())
+    installed = report.get("installed_integrations") or []
+
+    console.print(f"Integration state: {status_label}")
+    console.print(f"Default integration: {report.get('default_integration') or 'none'}")
+    console.print(f"Installed integrations: {', '.join(installed) if installed else 'none'}")
+    console.print(f"Multi-install safe: {'yes' if report.get('multi_install_safe') else 'no'}")
+    console.print(f"Shared templates aligned to: {report.get('shared_templates_aligned_to') or 'none'}")
+    console.print(f"Modified managed files: {report.get('modified_managed_files', 0)}")
+    console.print(f"Missing managed files: {report.get('missing_managed_files', 0)}")
+
+    findings = report.get("findings") or []
+    if not findings:
+        return
+
+    console.print()
+    console.print("[bold]Findings:[/bold]")
+    for item in findings:
+        severity = item.get("severity", "")
+        severity_label = {
+            "error": "[red]error[/red]",
+            "warning": "[yellow]warning[/yellow]",
+        }.get(severity, severity)
+        prefix = f"- {severity_label} {item.get('code', '')}"
+        if item.get("integration"):
+            prefix += f" ({item['integration']})"
+        console.print(f"{prefix}: {item.get('message', '')}", soft_wrap=True)
+        if item.get("suggestion"):
+            console.print(f"  Suggestion: {item['suggestion']}", soft_wrap=True)
+
+
+@integration_app.command("doctor")
+def integration_doctor(
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Emit machine-readable integration diagnostics.",
+    ),
+):
+    """Diagnose the current project's integration state without changing files."""
+    from .integration_doctor import diagnose_integration_project
+
+    project_root = _require_specify_project()
+    report = diagnose_integration_project(project_root)
+
+    if json_output:
+        console.print(json.dumps(report, indent=2))
+    else:
+        _print_integration_doctor_report(report)
+
+    if report["status"] == "error":
+        raise typer.Exit(1)
+
+
 @integration_app.command("install")
 def integration_install(
     key: str = typer.Argument(help="Integration key to install (e.g. claude, copilot)"),

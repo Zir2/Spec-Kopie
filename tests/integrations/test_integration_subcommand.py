@@ -126,6 +126,119 @@ class TestIntegrationList:
         assert "only supports schema 1" in normalized
 
 
+# ── doctor ───────────────────────────────────────────────────────────
+
+
+class TestIntegrationDoctor:
+    def test_doctor_requires_speckit_project(self, tmp_path):
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(tmp_path)
+            result = runner.invoke(app, ["integration", "doctor"])
+        finally:
+            os.chdir(old_cwd)
+        assert result.exit_code != 0
+        assert "Not a spec-kit project" in result.output
+
+    def test_doctor_reports_healthy_project(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code == 0
+        assert "Integration state: OK" in result.output
+        assert "Default integration: copilot" in result.output
+        assert "Installed integrations: copilot" in result.output
+        assert "Modified managed files: 0" in result.output
+        assert "Missing managed files: 0" in result.output
+
+    def test_doctor_json_reports_healthy_project(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        result = _run_in_project(project, ["integration", "doctor", "--json"])
+
+        assert result.exit_code == 0
+        payload = json.loads(result.output)
+        assert payload["status"] == "ok"
+        assert payload["default_integration"] == "copilot"
+        assert payload["installed_integrations"] == ["copilot"]
+        assert payload["findings"] == []
+
+    def test_doctor_reports_invalid_integration_json(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        (project / ".specify" / "integration.json").write_text("{", encoding="utf-8")
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "integration-state-unreadable" in result.output
+        assert "invalid JSON" in result.output
+        assert "Traceback" not in result.output
+
+    def test_doctor_reports_missing_integration_json(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        (project / ".specify" / "integration.json").unlink()
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "integration-state-missing" in result.output
+        assert ".specify/integration.json is missing" in result.output
+
+    def test_doctor_reports_missing_manifest(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        (project / ".specify" / "integrations" / "copilot.manifest.json").unlink()
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "manifest-missing" in result.output
+        assert "Manifest for integration 'copilot' is missing" in result.output
+
+    def test_doctor_reports_modified_managed_files_without_failing(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        manifest_path = project / ".specify" / "integrations" / "copilot.manifest.json"
+        tracked_files = json.loads(manifest_path.read_text(encoding="utf-8"))["files"]
+        first_rel = next(iter(tracked_files))
+        (project / first_rel).write_text("MODIFIED CONTENT\n", encoding="utf-8")
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code == 0
+        assert "Integration state: WARNING" in result.output
+        assert "managed-files-modified" in result.output
+        assert "Modified managed files: 1" in result.output
+
+    def test_doctor_reports_missing_managed_files(self, tmp_path):
+        project = _init_project(tmp_path, "copilot")
+        manifest_path = project / ".specify" / "integrations" / "copilot.manifest.json"
+        tracked_files = json.loads(manifest_path.read_text(encoding="utf-8"))["files"]
+        first_rel = next(iter(tracked_files))
+        (project / first_rel).unlink()
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "managed-files-missing" in result.output
+        assert "Missing managed files: 1" in result.output
+
+    def test_doctor_reports_unsafe_multi_install_combination(self, tmp_path):
+        from specify_cli.integrations.manifest import IntegrationManifest
+
+        project = _init_project(tmp_path, "copilot")
+        state_path = project / ".specify" / "integration.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["installed_integrations"] = ["copilot", "claude"]
+        state["default_integration"] = "copilot"
+        state["integration"] = "copilot"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        IntegrationManifest("claude", project, version="test").save()
+
+        result = _run_in_project(project, ["integration", "doctor"])
+
+        assert result.exit_code != 0
+        assert "unsafe-multi-install" in result.output
+        assert "Multi-install safe: no" in result.output
+
+
 # ── install ──────────────────────────────────────────────────────────
 
 
