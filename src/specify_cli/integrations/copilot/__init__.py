@@ -139,6 +139,7 @@ class CopilotIntegration(IntegrationBase):
         # (default: enabled).  The deprecated SPECKIT_ALLOW_ALL_TOOLS
         # is also honoured as a fallback.
         args = ["copilot", "-p", prompt]
+        self._apply_extra_args_env_var(args)
         if _allow_all():
             args.append("--yolo")
         if model:
@@ -207,6 +208,11 @@ class CopilotIntegration(IntegrationBase):
             prompt = args or ""
 
         cli_args = ["copilot", "-p", prompt]
+        # Honour SPECIFY_INTEGRATION_COPILOT_EXTRA_ARGS for real workflow runs.
+        # `dispatch_command` builds cli_args inline rather than going
+        # through `build_exec_args`, so the hook must be invoked here
+        # too — otherwise the env var is silently ignored.
+        self._apply_extra_args_env_var(cli_args)
         if not skills_mode:
             cli_args.extend(["--agent", agent_name])
         if _allow_all():
@@ -358,7 +364,11 @@ class CopilotIntegration(IntegrationBase):
         created: list[Path] = []
 
         script_type = opts.get("script_type", "sh")
-        arg_placeholder = self.registrar_config.get("args", "$ARGUMENTS")
+        arg_placeholder = (
+            self.registrar_config.get("args", "$ARGUMENTS")
+            if self.registrar_config
+            else "$ARGUMENTS"
+        )
 
         # 1. Process and write command files as .agent.md
         for src_file in templates:
